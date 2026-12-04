@@ -1,0 +1,19 @@
+<svg width="128" height="128" viewBox="0 0 128 128" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <linearGradient id="ha-bg" x1="0" y1="0" x2="128" y2="128" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#0F172A"/>
+      <stop offset="100%" stop-color="#1E3A5F"/>
+    </linearGradient>
+    <linearGradient id="ha-wave" x1="20" y1="64" x2="108" y2="64" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#38BDF8"/>
+      <stop offset="100%" stop-color="#2DD4BF"/>
+    </linearGradient>
+  </defs>
+  <rect width="128" height="128" rx="28" fill="url(#ha-bg)"/>
+  <rect x="22" y="52" width="10" height="24" rx="5" fill="url(#ha-wave)"/>
+  <rect x="38" y="38" width="10" height="52" rx="5" fill="url(#ha-wave)"/>
+  <rect x="54" y="24" width="10" height="80" rx="5" fill="url(#ha-wave)"/>
+  <rect x="70" y="42" width="10" height="44" rx="5" fill="url(#ha-wave)"/>
+  <rect x="86" y="32" width="10" height="64" rx="5" fill="url(#ha-wave)"/>
+  <rect x="102" y="50" width="10" height="28" rx="5" fill="url(#ha-wave)"/>
+</svg>
