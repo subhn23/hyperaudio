@@ -3,6 +3,8 @@ import fs from "node:fs";
 import path from "node:path";
 import { promisify } from "node:util";
 import {
+  type ClipConfig,
+  duckList,
   type MixConfig,
   MixSchema,
   type ProjectConfig,
@@ -45,6 +47,12 @@ export interface ResolvedClip {
   fadeOut: number;
   loop: boolean;
   speed: number;
+  fadeInCurve: string;
+  fadeOutCurve: string;
+  /** Full clip config (pan, eq, fx, automation, reverse, removeDc ...) */
+  config: ClipConfig;
+  /** Extra gain (dB) to reach `normalizePeakDb`, 0 when unset */
+  normalizeGainDb: number;
 }
 
 export interface ResolvedTrack {
@@ -182,8 +190,45 @@ export async function probeAudioFile(
   return info;
 }
 
+/**
+ * Whole-file sample peak in dBFS via ffmpeg volumedetect, measured after
+ * conversion to the mix channel layout (mono->stereo upmix lowers level 3 dB).
+ */
+export async function measurePeakDb(absPath: string, channels: 1 | 2 = 2): Promise<number> {
+  const layout = channels === 1 ? "mono" : "stereo";
+  const { stderr } = await execFileAsync(
+    "ffmpeg",
+    ["-hide_banner", "-nostats", "-i", absPath, "-af", `aformat=channel_layouts=${layout},volumedetect`, "-f", "null", "-"],
+    { maxBuffer: 10 * 1024 * 1024 }
+  );
+  const m = stderr.match(/max_volume:\s*(-?[\d.]+|-inf) dB/);
+  const v = m ? Number(m[1]) : NaN;
+  return Number.isFinite(v) ? v : 0;
+}
+
 function isExternalUrl(ref: string): boolean {
   return /^(?:https?:)?\/\//i.test(ref.trim());
+}
+
+/**
+ * Resolve `crossfade` clips: the clip fades in over `crossfade` s on an
+ * equal-power curve and the previous overlapping clip fades out to match.
+ */
+function applyCrossfades(clips: ResolvedClip[]): void {
+  const sorted = [...clips].sort((a, b) => a.start - b.start);
+  for (let i = 0; i < sorted.length; i++) {
+    const clip = sorted[i];
+    const xf = clip.config.crossfade;
+    if (xf <= 0) continue;
+    clip.fadeIn = Math.max(clip.fadeIn, xf);
+    clip.fadeInCurve = "qsin";
+    const prev = sorted[i - 1];
+    if (prev && prev.start + prev.duration > clip.start) {
+      const overlap = Math.min(xf, prev.start + prev.duration - clip.start);
+      prev.fadeOut = Math.max(prev.fadeOut, overlap);
+      prev.fadeOutCurve = "qsin";
+    }
+  }
 }
 
 export async function checkProject(projectDir: string): Promise<CheckResult> {
@@ -226,6 +271,7 @@ export async function checkProject(projectDir: string): Promise<CheckResult> {
   const trackIds = new Set<string>();
   const clipIds = new Set<string>();
   const probeCache = new Map<string, AudioProbeInfo>();
+  const peakCache = new Map<string, number>();
   const resolvedTracks: ResolvedTrack[] = [];
   let maxEnd = 0;
 
@@ -303,6 +349,16 @@ export async function checkProject(projectDir: string): Promise<CheckResult> {
         maxEnd = Math.max(maxEnd, clip.start + effDuration);
       }
 
+      let normalizeGainDb = 0;
+      if (clip.normalizePeakDb !== undefined) {
+        let peak = peakCache.get(absPath);
+        if (peak === undefined) {
+          peak = await measurePeakDb(absPath, mix.channels);
+          peakCache.set(absPath, peak);
+        }
+        normalizeGainDb = clip.normalizePeakDb - peak;
+      }
+
       resolvedClips.push({
         id: clip.id,
         src: clip.src,
@@ -316,8 +372,14 @@ export async function checkProject(projectDir: string): Promise<CheckResult> {
         fadeOut: clip.fadeOut,
         loop: clip.loop,
         speed: clip.speed,
+        fadeInCurve: clip.fadeInCurve,
+        fadeOutCurve: clip.fadeOutCurve,
+        config: clip,
+        normalizeGainDb,
       });
     }
+
+    applyCrossfades(resolvedClips);
 
     resolvedTracks.push({
       id: track.id,
@@ -331,48 +393,94 @@ export async function checkProject(projectDir: string): Promise<CheckResult> {
     });
   }
 
-  // Validate ducking references and cycles
+  // Validate ducking / routing references and dependency cycles
   const trackMap = new Map(mix.tracks.map((t) => [t.id, t]));
+  const deps = new Map<string, Set<string>>(); // node -> nodes that must be processed first
   for (const track of mix.tracks) {
-    if (!track.duck) continue;
-    const targetId = track.duck.byTrack;
-    if (targetId === track.id) {
-      issues.push({
-        level: "error",
-        message: `Track "${track.id}" cannot duck by itself.`,
-      });
-      continue;
+    const set = new Set<string>();
+    deps.set(track.id, set);
+    for (const d of duckList(track)) {
+      const targetId = d.byTrack;
+      if (targetId === track.id) {
+        issues.push({ level: "error", message: `Track "${track.id}" cannot duck by itself.` });
+        continue;
+      }
+      const target = trackMap.get(targetId);
+      if (!target) {
+        issues.push({
+          level: "error",
+          message: `Track "${track.id}" duck.byTrack references missing track "${targetId}".`,
+        });
+        continue;
+      }
+      if (target.mute) {
+        issues.push({
+          level: "warning",
+          message: `Track "${track.id}" ducks by "${targetId}", which is currently muted.`,
+        });
+      }
+      set.add(targetId);
     }
-    const target = trackMap.get(targetId);
+  }
+  for (const track of mix.tracks) {
+    if (!track.output) continue;
+    const target = trackMap.get(track.output);
     if (!target) {
       issues.push({
         level: "error",
-        message: `Track "${track.id}" duck.byTrack references missing track "${targetId}".`,
+        message: `Track "${track.id}" output references missing track "${track.output}".`,
       });
-      continue;
-    }
-    if (target.mute) {
-      issues.push({
-        level: "warning",
-        message: `Track "${track.id}" ducks by "${targetId}", which is currently muted.`,
-      });
-    }
-
-    // Cycle detection
-    const visited = new Set<string>([track.id]);
-    let cur = target;
-    while (cur.duck) {
-      if (visited.has(cur.id)) {
+    } else if (target.id === track.id) {
+      issues.push({ level: "error", message: `Track "${track.id}" cannot route to itself.` });
+    } else {
+      if (target.role !== "bus") {
         issues.push({
-          level: "error",
-          message: `Circular ducking dependency detected involving track "${track.id}".`,
+          level: "warning",
+          message: `Track "${track.id}" routes into "${target.id}", which is not role "bus".`,
         });
-        break;
       }
-      visited.add(cur.id);
-      const next = trackMap.get(cur.duck.byTrack);
-      if (!next) break;
-      cur = next;
+      deps.get(target.id)!.add(track.id); // parent waits for child
+    }
+  }
+  // Cycle detection (DFS) across routing + ducking edges
+  const state = new Map<string, 0 | 1 | 2>();
+  const visit = (id: string): boolean => {
+    state.set(id, 1);
+    for (const dep of deps.get(id) ?? []) {
+      const st = state.get(dep) ?? 0;
+      if (st === 1) return true;
+      if (st === 0 && visit(dep)) return true;
+    }
+    state.set(id, 2);
+    return false;
+  };
+  for (const track of mix.tracks) {
+    if ((state.get(track.id) ?? 0) === 0 && visit(track.id)) {
+      issues.push({
+        level: "error",
+        message: `Circular routing/ducking dependency detected involving track "${track.id}".`,
+      });
+      break;
+    }
+  }
+
+  // Automation sanity
+  const checkKeyframes = (label: string, kfs?: { t: number }[]) => {
+    if (!kfs) return;
+    const seen = new Set<number>();
+    for (const k of kfs) {
+      if (seen.has(k.t)) {
+        issues.push({ level: "error", message: `${label}: duplicate keyframe time ${k.t}.` });
+        return;
+      }
+      seen.add(k.t);
+    }
+  };
+  for (const track of mix.tracks) {
+    checkKeyframes(`Track "${track.id}" automation.gainDb`, track.automation?.gainDb);
+    checkKeyframes(`Track "${track.id}" automation.pan`, track.automation?.pan);
+    for (const clip of track.clips) {
+      checkKeyframes(`Clip "${clip.id}" automation.gainDb`, clip.automation?.gainDb);
     }
   }
 

@@ -9,7 +9,8 @@
   "scripts": {
     "build": "tsc",
     "dev": "tsc --watch",
-    "start": "node dist/cli.js"
+    "start": "node dist/cli.js",
+    "test": "tsc && node --test dist/test/"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.12.0",

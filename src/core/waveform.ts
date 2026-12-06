@@ -2,7 +2,8 @@ import { spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import zlib from "node:zlib";
-import { checkProject, type ResolvedTrack } from "./project.js";
+import { checkProject, loadMixConfig, type ResolvedTrack } from "./project.js";
+import type { MarkerConfig } from "./schema.js";
 
 export interface PeakData {
   bins: number;
@@ -292,9 +293,10 @@ export async function renderWaveformSnapshot(opts: SnapshotOptions): Promise<str
 
   const outPath = path.resolve(opts.outPath);
   fs.mkdirSync(path.dirname(outPath), { recursive: true });
+  const markers: MarkerConfig[] = loadMixConfig(opts.projectDir).mix.markers;
 
   if (outPath.toLowerCase().endsWith(".svg")) {
-    const svg = buildSvgSnapshot(tracks, clipPeaks, totalDur, width, height, headerW, rulerH, laneH, timelineW);
+    const svg = buildSvgSnapshot(tracks, clipPeaks, totalDur, width, height, headerW, rulerH, laneH, timelineW, markers);
     fs.writeFileSync(outPath, svg, "utf-8");
     return outPath;
   }
@@ -358,6 +360,18 @@ export async function renderWaveformSnapshot(opts: SnapshotOptions): Promise<str
     }
   });
 
+  // Markers (points) and regions (shaded spans)
+  for (const m of markers) {
+    const x = headerW + Math.round((Math.min(m.t, totalDur) / totalDur) * timelineW);
+    if (m.end !== undefined && m.end > m.t) {
+      const x2 = headerW + Math.round((Math.min(m.end, totalDur) / totalDur) * timelineW);
+      canvas.fillRect(x, rulerH, Math.max(1, x2 - x), height - rulerH, 250, 204, 21, 22);
+      canvas.fillRect(x2, rulerH - 12, 1, height - rulerH + 12, 250, 204, 21, 200);
+    }
+    canvas.fillRect(x, rulerH - 12, 1, height - rulerH + 12, 250, 204, 21, 230);
+    if (m.label) canvas.drawText(m.label.slice(0, 20), x + 4, rulerH - 24, 1, 250, 204, 21);
+  }
+
   fs.writeFileSync(outPath, canvas.toPng());
   return outPath;
 }
@@ -375,7 +389,8 @@ function buildSvgSnapshot(
   headerW: number,
   rulerH: number,
   laneH: number,
-  timelineW: number
+  timelineW: number,
+  markers: MarkerConfig[] = []
 ): string {
   const parts: string[] = [
     `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}">`,
@@ -412,6 +427,15 @@ function buildSvgSnapshot(
     }
   });
 
+  for (const m of markers) {
+    const x = headerW + (Math.min(m.t, totalDur) / totalDur) * timelineW;
+    if (m.end !== undefined && m.end > m.t) {
+      const x2 = headerW + (Math.min(m.end, totalDur) / totalDur) * timelineW;
+      parts.push(`<rect x="${x.toFixed(1)}" y="${rulerH}" width="${Math.max(1, x2 - x).toFixed(1)}" height="${height - rulerH}" fill="#facc15" fill-opacity="0.09"/>`);
+    }
+    parts.push(`<line x1="${x.toFixed(1)}" y1="${rulerH - 12}" x2="${x.toFixed(1)}" y2="${height}" stroke="#facc15" stroke-opacity="0.9"/>`);
+    if (m.label) parts.push(`<text x="${(x + 4).toFixed(1)}" y="${rulerH - 16}" fill="#facc15" font-family="system-ui,sans-serif" font-size="11">${escapeXml(m.label)}</text>`);
+  }
   parts.push("</svg>");
   return parts.join("\n");
 }
