@@ -12,7 +12,7 @@ Hyperaudio is a local, code-first multi-track audio studio for voiceovers, backg
 - All audio `src` references must be local files (no external network URLs).
 - **Track**: `id`, `name`, `role` (`voice|music|sfx|ambience|bus`), `gainDb`, `pan`, `mute`, `solo`, `eq`, `compressor`, `duck` (one `{byTrack,...}` or an array for several sidechain sources), `fx[]`, `automation` (`gainDb[]`, `pan[]` keyframes `{t,value}` on mix time), `output` (route into a `bus` track; omit = master), `clips[]`.
 - **Clip**: `id`, `src`, `start`, `in`, `duration`, `gainDb`, `pan`, `fadeIn`/`fadeOut` (+ `fadeInCurve`/`fadeOutCurve`: tri, qsin, exp, log, ...), `loop`, `speed` (0.25–4), `eq`, `fx[]`, `crossfade`, `reverse`, `normalizePeakDb`, `removeDc`, `automation.gainDb` (clip-relative keyframes).
-- **fx[] types**: `reverb`, `delay`, `chorus`, `flanger`, `phaser`, `pitch` (semitones, independent of speed), `noiseReduction`, `deesser`, `hum` (50/60 Hz notch + harmonics), `gate`, `limiter`, `leveler`. Also available on the master bus.
+- **fx[] types**: `reverb`, `delay`, `chorus`, `flanger`, `phaser`, `pitch` (semitones, independent of speed), `noiseReduction` (afftdn), `rnndn` (RNNoise neural denoise: `{model: "assets/bd.rnnn", mix}`, needs a local `.rnnn` model, see github.com/GregorR/rnnoise-models), `deesser`, `hum` (50/60 Hz notch + harmonics), `gate`, `limiter`, `leveler`. Also available on the master bus.
 - **Master**: `gainDb`, `eq`, `compressor`, `fx[]`, `loudnorm` (two-pass, hits `targetI`), `limiter`.
 - **Markers**: `markers[]` of `{id, t, end?, label}`; a marker with `end` is a region (chapter) that can be exported on its own.
 - Mix-level `sampleRate` / `channels` set defaults; CLI render flags can override.

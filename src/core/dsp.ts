@@ -109,6 +109,11 @@ export function buildFxFilters(fx: FxConfig[], sampleRate: number): string[] {
       case "noiseReduction":
         out.push(`afftdn=nr=${f.reductionDb}:nf=${f.noiseFloorDb}`);
         break;
+      case "rnndn": {
+        const m = f.model.replace(/([\\':,;\[\]])/g, "\\$1");
+        out.push(`arnndn=m=${m}:mix=${num(f.mix)}`);
+        break;
+      }
       case "deesser":
         out.push(`deesser=i=${f.intensity}:m=0.5:f=${f.frequency}`);
         break;

@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
+import fs from "node:fs";
 import path from "node:path";
 import test from "node:test";
-import { buildClipSourceChain, buildMasterChain } from "../core/dsp.js";
+import { buildClipSourceChain, buildFxFilters, buildMasterChain } from "../core/dsp.js";
 import { checkProject } from "../core/project.js";
 import { renderProject } from "../core/renderer.js";
 import { duckList, MixSchema } from "../core/schema.js";
@@ -80,4 +81,27 @@ test("render: output duration matches the mix timeline", async () => {
   const { probeAudioFile } = await import("../core/project.js").then((m) => ({ probeAudioFile: m.probeAudioFile }));
   const info: any = await probeAudioFile(out);
   assert.ok(Math.abs(info.duration - 4) < 0.1, `duration ${info.duration}`);
+});
+
+test("rnndn: filter string escapes the path; missing model is a check error", async () => {
+  const f = buildFxFilters([{ type: "rnndn", model: "/m/my:model,v1.rnnn", mix: 0.5 }], 48000);
+  assert.equal(f[0], "arnndn=m=/m/my\\:model\\,v1.rnnn:mix=0.5");
+  const dir = tmpProject();
+  makeSine(path.join(dir, "assets/a.wav"), 440, 2);
+  writeMix(dir, { master: NO_MASTER, tracks: [{ id: "a", fx: [{ type: "rnndn", model: "assets/none.rnnn" }], clips: [{ id: "c", src: "assets/a.wav" }] }] });
+  const res = await checkProject(dir);
+  assert.equal(res.ok, false);
+  assert.ok(res.issues.some((i) => /rnndn model not found/.test(i.message)));
+});
+
+// Needs a real RNNoise model: set HYPERAUDIO_TEST_RNNN=/path/to/bd.rnnn (https://github.com/GregorR/rnnoise-models)
+test("rnndn renders with a real model", { skip: !process.env.HYPERAUDIO_TEST_RNNN && "set HYPERAUDIO_TEST_RNNN" }, async () => {
+  const dir = tmpProject();
+  makeSine(path.join(dir, "assets/a.wav"), 440, 2, 0.3);
+  fs.copyFileSync(process.env.HYPERAUDIO_TEST_RNNN!, path.join(dir, "assets/bd.rnnn"));
+  writeMix(dir, { master: NO_MASTER, tracks: [{ id: "a", fx: [{ type: "rnndn", model: "assets/bd.rnnn" }], clips: [{ id: "c", src: "assets/a.wav" }] }] });
+  assert.equal((await checkProject(dir)).ok, true);
+  const out = path.join(dir, "o.wav");
+  await renderProject({ projectDir: dir, outPath: out, dither: false });
+  assert.ok(fs.statSync(out).size > 1000);
 });

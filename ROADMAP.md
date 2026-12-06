@@ -31,8 +31,7 @@
 - Effects (reverb, delay, chorus, flanger, phaser, pitch, gate, limiter, leveler), hum/click removal
 - Analysis (`analyze`, `loudness`, `spectrogram`), markers/regions, region export, metadata tags + cover art, batch render
 - Full MCP edit surface (add/move/split/duplicate clips, tracks, markers, master)
-- Studio: realtime preview parity, write API with validation, drag/trim/fade handles, split/duplicate/delete, undo/redo, meters, spectrogram toggle, marker UI, per-track gain/pan automation lane editing
+- Studio: realtime preview parity, write API with validation, drag/trim/fade handles, split/duplicate/delete, undo/redo, meters, spectrogram toggle, marker UI, per-track gain/pan automation lane editing, RNNoise (`rnndn`) neural denoise with local models
 
 ## Future
-- RNNoise-based denoise as an alternative to `afftdn`
-- Time-stretch/pitch with higher-quality engine (rubberband) when available
+- Time-stretch/pitch with a higher-quality engine (rubberband). Blocked: the local ffmpeg build has no `rubberband` filter

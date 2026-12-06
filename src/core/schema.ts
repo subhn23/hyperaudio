@@ -88,6 +88,13 @@ export const FxSchema = z.discriminatedUnion("type", [
     noiseFloorDb: z.number().min(-80).max(-20).default(-40),
   }),
   z.object({
+    type: z.literal("rnndn"),
+    /** Local RNNoise model file (.rnnn), relative to the project dir. Models: github.com/GregorR/rnnoise-models */
+    model: z.string().min(1),
+    /** 0..1 wet/dry (negative values are not used) */
+    mix: z.number().min(0).max(1).default(1),
+  }),
+  z.object({
     type: z.literal("deesser"),
     intensity: z.number().min(0).max(1).default(0.5),
     /** 0..1 normalised centre frequency (ffmpeg `f`) */

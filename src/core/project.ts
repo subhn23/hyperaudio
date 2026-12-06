@@ -5,6 +5,7 @@ import { promisify } from "node:util";
 import {
   type ClipConfig,
   duckList,
+  type FxConfig,
   type MixConfig,
   MixSchema,
   type ProjectConfig,
@@ -87,6 +88,22 @@ export function loadProjectConfig(projectDir: string): ProjectConfig {
   return ProjectConfigSchema.parse(raw);
 }
 
+/** Visit every fx chain in a mix (master, tracks, clips). */
+export function forEachFx(mix: MixConfig, visit: (fx: FxConfig, where: string) => void): void {
+  for (const f of mix.master.fx ?? []) visit(f, "master");
+  for (const t of mix.tracks) {
+    for (const f of t.fx) visit(f, `track "${t.id}"`);
+    for (const c of t.clips) for (const f of c.fx) visit(f, `clip "${c.id}"`);
+  }
+}
+
+/** Resolve file-referencing fx params (rnndn model) to absolute paths. Mutates `mix`. */
+function resolveFxPaths(mix: MixConfig, projectDir: string): void {
+  forEachFx(mix, (f) => {
+    if (f.type === "rnndn") f.model = path.resolve(projectDir, f.model);
+  });
+}
+
 export function loadMixConfig(projectDir: string): { config: ProjectConfig; mix: MixConfig } {
   const config = loadProjectConfig(projectDir);
   const entryPath = path.join(projectDir, config.entry);
@@ -95,6 +112,7 @@ export function loadMixConfig(projectDir: string): { config: ProjectConfig; mix:
   }
   const raw = JSON.parse(fs.readFileSync(entryPath, "utf-8"));
   const mix = MixSchema.parse(raw);
+  resolveFxPaths(mix, path.resolve(projectDir));
   return { config, mix };
 }
 
@@ -267,6 +285,15 @@ export async function checkProject(projectDir: string): Promise<CheckResult> {
   if (mix.tracks.length === 0) {
     issues.push({ level: "error", message: `No tracks defined in ${config.entry}.` });
   }
+
+  forEachFx(mix, (f, where) => {
+    if (f.type !== "rnndn") return;
+    if (isExternalUrl(f.model)) {
+      issues.push({ level: "error", message: `rnndn model on ${where} must be a local file: ${f.model}` });
+    } else if (!fs.existsSync(path.resolve(resolvedDir, f.model))) {
+      issues.push({ level: "error", message: `rnndn model not found on ${where}: ${f.model}` });
+    }
+  });
 
   const trackIds = new Set<string>();
   const clipIds = new Set<string>();
