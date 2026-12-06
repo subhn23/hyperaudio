@@ -66,6 +66,10 @@ button.active { background: #38bdf8; color: #0f172a; border-color: #38bdf8; font
 .h-l:hover, .h-r:hover { background: rgba(255,255,255,0.25); }
 .fade-h { position: absolute; top: 0; width: 11px; height: 11px; background: #fff; opacity: 0.55; border-radius: 50%; cursor: ew-resize; z-index: 4; transform: translate(-50%, 2px); }
 .fade-h:hover { opacity: 1; }
+.track-btns button.auto-on { background: #be185d; border-color: #f472b6; color: #fff; }
+.auto-layer { position: absolute; left: 0; top: 0; z-index: 5; cursor: crosshair; touch-action: none; }
+.auto-layer circle { cursor: grab; }
+.lane.auto-mode .clip { pointer-events: none; opacity: 0.5; }
 #playhead { position: absolute; top: 0; bottom: 0; width: 2px; background: #f43f5e; pointer-events: none; z-index: 10; left: 0; }
 #specPanel { display: none; border-top: 1px solid #1e293b; position: relative; background: #000; }
 #specPanel img { display: block; height: 160px; }
@@ -112,6 +116,8 @@ const STUDIO_JS = String.raw`
   var selClip = null, selMarker = null;
   var undoStack = [], redoStack = [];
   var snapOn = true, showSpec = false, dragging = false;
+  var autoView = {};
+  var AUTO = { gainDb: { min: -24, max: 12, color: '#f472b6', label: 'G' }, pan: { min: -1, max: 1, color: '#facc15', label: 'P' } };
   var playOffset = 0, playing = false, mode = 'live';
   var ctx = null, g = null, baseTime = 0, offsetAtStart = 0, rafId = null, duckTimer = null, srcNodes = [];
   var bufferCache = new Map();
@@ -307,7 +313,7 @@ const STUDIO_JS = String.raw`
       '<div><div class="track-title"><span></span><span class="role-pill"></span></div><div class="track-meta"></div></div>' +
       '<div class="slider-row"><label title="Reset gain">Gain</label><input type="range" min="-60" max="12" step="0.5"><span></span></div>' +
       '<div class="slider-row"><label title="Reset pan">Pan</label><input type="range" min="-1" max="1" step="0.05"><span></span></div>' +
-      '<div class="track-btns"><button data-act="mute">M</button><button data-act="solo">S</button></div>' +
+      '<div class="track-btns"><button data-act="mute">M</button><button data-act="solo">S</button><button data-act="auto" title="Automation lane: off, gain, pan. Click the lane to add a point, drag to move, double-click a point to delete">A</button></div>' +
       '<canvas class="track-meter" width="5" height="94"></canvas>';
     hdr.querySelector('.track-title span').textContent = cfg.name || rt.id;
     hdr.querySelector('.role-pill').textContent = cfg.role;
@@ -328,6 +334,9 @@ const STUDIO_JS = String.raw`
     var mute = hdr.querySelector('[data-act=mute]'), solo = hdr.querySelector('[data-act=solo]');
     if (cfg.mute) mute.classList.add('muted');
     if (cfg.solo) solo.classList.add('soloed');
+    var autoBtn = hdr.querySelector('[data-act=auto]');
+    if (autoView[rt.id]) { autoBtn.classList.add('auto-on'); autoBtn.textContent = 'A' + AUTO[autoView[rt.id]].label; }
+    autoBtn.addEventListener('click', function () { cycleAutoView(rt.id); });
     mute.addEventListener('click', function () { edit('setTrack', { trackId: rt.id, patch: { mute: !cfg.mute } }); });
     solo.addEventListener('click', function () { edit('setTrack', { trackId: rt.id, patch: { solo: !cfg.solo } }); });
     return hdr;
@@ -351,7 +360,96 @@ const STUDIO_JS = String.raw`
       renderTimeline();
     });
     rt.clips.forEach(function (clip) { lane.appendChild(buildClip(clip, rt, cfg)); });
+    if (autoView[rt.id]) { lane.classList.add('auto-mode'); lane.appendChild(buildAutoLayer(rt, cfg, autoView[rt.id])); }
     return lane;
+  }
+
+  /* ---------- automation lanes ---------- */
+  function setAutoView(trackId, param) {
+    if (param) autoView[trackId] = param; else delete autoView[trackId];
+    renderTimeline();
+  }
+  function cycleAutoView(trackId) {
+    var cur = autoView[trackId];
+    setAutoView(trackId, !cur ? 'gainDb' : cur === 'gainDb' ? 'pan' : null);
+  }
+  function buildAutoLayer(rt, cfg, param) {
+    var NS = 'http://www.w3.org/2000/svg', def = AUTO[param], PAD = 10;
+    var svg = document.createElementNS(NS, 'svg');
+    var W = Math.max(el.scroll.clientWidth, Math.ceil(totalDuration * pxPerSec) + 80);
+    svg.setAttribute('class', 'auto-layer');
+    svg.setAttribute('width', W); svg.setAttribute('height', LANE_H);
+    var pts = (((cfg.automation || {})[param]) || []).map(function (k) { return { t: k.t, value: k.value }; })
+      .sort(function (a, b) { return a.t - b.t; });
+    var yOf = function (v) { return PAD + (1 - (v - def.min) / (def.max - def.min)) * (LANE_H - 2 * PAD); };
+    var vOf = function (y) { var f = 1 - (y - PAD) / (LANE_H - 2 * PAD); return def.min + Math.max(0, Math.min(1, f)) * (def.max - def.min); };
+    var roundV = function (v) { return param === 'pan' ? Math.round(v * 100) / 100 : Math.round(v * 10) / 10; };
+    var dragIdx = -1, changed = false;
+
+    function draw() {
+      svg.innerHTML = '';
+      var zero = document.createElementNS(NS, 'line');
+      zero.setAttribute('x1', 0); zero.setAttribute('x2', W);
+      zero.setAttribute('y1', yOf(0)); zero.setAttribute('y2', yOf(0));
+      zero.setAttribute('stroke', '#64748b'); zero.setAttribute('stroke-dasharray', '4 4'); zero.setAttribute('stroke-width', 1);
+      svg.appendChild(zero);
+      if (pts.length) {
+        var d = 'M0,' + yOf(pts[0].value);
+        pts.forEach(function (k) { d += ' L' + (k.t * pxPerSec) + ',' + yOf(k.value); });
+        d += ' L' + W + ',' + yOf(pts[pts.length - 1].value);
+        var path = document.createElementNS(NS, 'path');
+        path.setAttribute('d', d); path.setAttribute('fill', 'none');
+        path.setAttribute('stroke', def.color); path.setAttribute('stroke-width', 2);
+        svg.appendChild(path);
+      }
+      pts.forEach(function (k, i) {
+        var c = document.createElementNS(NS, 'circle');
+        c.setAttribute('cx', k.t * pxPerSec); c.setAttribute('cy', yOf(k.value)); c.setAttribute('r', 5);
+        c.setAttribute('fill', def.color); c.setAttribute('stroke', '#fff'); c.setAttribute('stroke-width', 1.5);
+        c.setAttribute('data-idx', i);
+        c.addEventListener('dblclick', function (ev) { ev.stopPropagation(); pts.splice(i, 1); commit(); });
+        svg.appendChild(c);
+      });
+    }
+    function commit() {
+      pts.sort(function (a, b) { return a.t - b.t; });
+      for (var i = 1; i < pts.length; i++) if (pts[i].t <= pts[i - 1].t) pts[i].t = round3(pts[i - 1].t + 0.001);
+      var other = param === 'gainDb' ? 'pan' : 'gainDb';
+      var hasOther = !!(cfg.automation && cfg.automation[other] && cfg.automation[other].length);
+      var automation = null;
+      if (pts.length) { automation = {}; automation[param] = pts.map(function (k) { return { t: round3(k.t), value: roundV(k.value) }; }); }
+      else if (hasOther) { automation = {}; automation[param] = null; }
+      edit('setTrack', { trackId: rt.id, patch: { automation: automation } });
+    }
+    function local(ev) { var r = svg.getBoundingClientRect(); return { x: ev.clientX - r.left, y: ev.clientY - r.top }; }
+
+    svg.addEventListener('pointerdown', function (ev) {
+      if (ev.button !== 0) return;
+      ev.preventDefault();
+      var idx = ev.target.getAttribute && ev.target.tagName === 'circle' ? +ev.target.getAttribute('data-idx') : -1;
+      var p = local(ev);
+      changed = false;
+      if (idx < 0) { pts.push({ t: Math.max(0, round3(p.x / pxPerSec)), value: roundV(vOf(p.y)) }); idx = pts.length - 1; changed = true; draw(); }
+      dragIdx = idx; dragging = true;
+      svg.setPointerCapture(ev.pointerId);
+    });
+    svg.addEventListener('pointermove', function (ev) {
+      if (dragIdx < 0) return;
+      var p = local(ev), k = pts[dragIdx];
+      if (!k) return;
+      k.t = Math.max(0, round3(p.x / pxPerSec));
+      k.value = roundV(vOf(p.y));
+      changed = true; draw();
+    });
+    function up() {
+      if (dragIdx < 0) return;
+      dragIdx = -1; dragging = false;
+      if (changed) commit();
+    }
+    svg.addEventListener('pointerup', up);
+    svg.addEventListener('pointercancel', up);
+    draw();
+    return svg;
   }
 
   function buildClip(clip, rt, cfg) {
@@ -1060,6 +1158,7 @@ const STUDIO_JS = String.raw`
     renderMaster: renderMasterPreview, live: backToLive, reload: loadMix,
     undo: undo, redo: redo, split: splitSelected, dup: duplicateSelected, del: deleteSelected,
     marker: function () { addMarker(false); }, region: function () { addMarker(true); },
+    autoView: setAutoView,
     toggleSnap: function () { snapOn = !snapOn; el.snapBtn.classList.toggle('active', snapOn); },
     toggleSpec: function () { showSpec = !showSpec; el.specBtn.classList.toggle('active', showSpec); updateSpec(); },
     state: function () { return { raw: S.raw, selClip: selClip, selMarker: selMarker, undo: undoStack.length, redo: redoStack.length, playOffset: playOffset, pxPerSec: pxPerSec }; }

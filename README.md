@@ -23,7 +23,7 @@ Hyperaudio is a 100% local, offline-capable audio production studio modeled on t
 - **Analysis:** LUFS / true peak / LRA / RMS / clipping / DC offset / silence ranges, per-track loudness report, spectrogram PNGs, beat & onset detection to JSON.
 - **Export:** two-pass loudnorm, 16/24/32-bit WAV with dither, sample-rate/channel override, render progress, stems, marker-region/chapter export, metadata tags + cover art, batch render across projects.
 - **Mandatory MCP Server (`hyperaudio mcp`):** Stdio MCP server with inspect, edit (`add_track`, `add_clip`, `split_clip`, `set_master`, markers, ...), repair, and export tools. See `SKILL.md` for the full list.
-- **Local Web Studio UI (`hyperaudio preview`):** Interactive multi-track waveform timeline at `http://localhost:4500/__studio` with playhead scrubbing, track Mute/Solo, master DSP preview, and WebSocket live reload.
+- **Local Web Studio UI (`hyperaudio preview`):** Interactive multi-track waveform timeline at `http://localhost:4500/__studio` with playhead scrubbing, track Mute/Solo, drag/trim/fade editing, undo/redo, markers, gain/pan automation lanes (`A` button), master DSP preview, and WebSocket live reload.
 
 ---
 

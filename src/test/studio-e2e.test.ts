@@ -165,6 +165,25 @@ test("studio e2e: drag/trim/fade/split/undo/track controls/markers write back to
     await evalJs("(function(){var i=document.querySelectorAll('.track-header[data-track=bgm] input[type=range]')[1];i.value=0.5;i.dispatchEvent(new Event('input'));i.dispatchEvent(new Event('change'))})()");
     await waitFor(() => readMix().tracks[1].pan === 0.5, "pan persisted");
 
+    // --- automation lane: click adds a point, drag moves it, double-click deletes ---
+    await sleep(400);
+    await evalJs("document.querySelector('.track-header[data-track=voice] [data-act=auto]').click()");
+    await sleep(300);
+    const ar = await rect(".lane[data-track=voice] svg.auto-layer");
+    await mouse("mouseMoved", ar.x + 200, ar.y + 30);
+    await mouse("mousePressed", ar.x + 200, ar.y + 30);
+    await mouse("mouseReleased", ar.x + 200, ar.y + 30);
+    const kf1 = await waitFor(() => readMix().tracks[0].automation?.gainDb?.[0], "automation point added");
+    assert.ok(Math.abs(kf1.t - 200 / pps) < 0.05 && kf1.value > 0, JSON.stringify(kf1));
+    await sleep(500);
+    await drag(ar.x + 200, ar.y + 30, 100, 40);
+    const kf2 = await waitFor(() => { const k = readMix().tracks[0].automation?.gainDb?.[0]; return k && k.t !== kf1.t ? k : undefined; }, "automation point moved");
+    assert.ok(Math.abs(kf2.t - 300 / pps) < 0.05 && kf2.value < kf1.value, JSON.stringify(kf2));
+    await sleep(500);
+    await evalJs("(function(){var c=document.querySelector('.lane[data-track=voice] svg.auto-layer circle');c.dispatchEvent(new MouseEvent('dblclick',{bubbles:true}))})()");
+    await waitFor(() => readMix().tracks[0].automation === undefined, "automation point deleted");
+    await evalJs("studio.autoView('voice', null)");
+
     // --- markers: add, region, drag, delete ---
     await sleep(400);
     await evalJs("studio.seekTo(3); studio.marker()");
