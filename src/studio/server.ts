@@ -11,11 +11,13 @@ import * as edit from "../core/mixedit.js";
 import { checkProject, loadMixConfig, loadProjectConfig, probeAudioFile } from "../core/project.js";
 import { renderProject, sliceAudioFile } from "../core/renderer.js";
 import { renderSpectrogram } from "../core/spectrogram.js";
-import { extractAudioPeaks } from "../core/waveform.js";
+import { extractPeakEnvelope, slicePeakEnvelope } from "../core/waveform.js";
 import { getStudioHtml } from "./ui.js";
 
 const execFileAsync = promisify(execFile);
 const MAX_BODY = 4 * 1024 * 1024;
+/** Loudness of the master preview is only measured up to this length (it needs another full pass). */
+const LOUDNESS_MAX_SEC = 20 * 60;
 
 const MIME_TYPES: Record<string, string> = {
   ".html": "text/html; charset=utf-8",
@@ -114,7 +116,8 @@ function serveFileWithRange(
 export function startPreviewServer(projectDir: string, port = 4500): void {
   const resolvedRoot = path.resolve(projectDir);
   const config = loadProjectConfig(resolvedRoot);
-  const peakCache = new Map<string, number[]>();
+  const envelopes = new Map<string, Promise<Float32Array>>();
+  const mixRenders = new Map<string, Promise<{ duration: number; loudness: unknown }>>();
 
   const allowedHosts = new Set([`localhost:${port}`, `127.0.0.1:${port}`, `[::1]:${port}`]);
   const allowedOrigins = new Set([...allowedHosts].map((h) => `http://${h}`));
@@ -122,6 +125,59 @@ export function startPreviewServer(projectDir: string, port = 4500): void {
     res.writeHead(status, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" });
     res.end(JSON.stringify(body));
   };
+
+  const previewOut = path.join(resolvedRoot, ".hyperaudio", "preview.wav");
+  let previewKey = "";
+  let previewInfo: { duration: number; loudness: unknown } | undefined;
+  let renderQueue: Promise<unknown> = Promise.resolve();
+
+  /** Render the mix once per version of mix.json + sources; shared by master preview and spectrogram. */
+  async function ensureMixRender(): Promise<{ duration: number; loudness: unknown }> {
+    const check = await checkProject(resolvedRoot);
+    const hash = crypto.createHash("sha1");
+    hash.update(fs.readFileSync(path.join(resolvedRoot, config.entry)));
+    for (const clip of check.tracks.flatMap((t) => t.clips)) {
+      if (!fs.existsSync(clip.absPath)) continue;
+      const st = fs.statSync(clip.absPath);
+      hash.update(`${clip.absPath}:${st.mtimeMs}:${st.size}`);
+    }
+    const key = hash.digest("hex");
+    if (key === previewKey && previewInfo && fs.existsSync(previewOut)) return previewInfo;
+    let pending = mixRenders.get(key);
+    if (!pending) {
+      let lastPct = -1;
+      const job = renderQueue.then(async () => {
+        const tmp = `${previewOut}.${process.pid}.tmp.wav`;
+        const result = await renderProject({
+          projectDir: resolvedRoot,
+          outPath: tmp,
+          format: "wav",
+          onProgress: (p) => {
+            const pct = Math.floor(p.fraction * 100);
+            if (pct === lastPct) return;
+            lastPct = pct;
+            broadcast({ type: "progress", fraction: p.fraction });
+          },
+        });
+        fs.renameSync(tmp, previewOut);
+        let loudness: unknown;
+        if (result.duration <= LOUDNESS_MAX_SEC) {
+          try {
+            loudness = (await probeAudioFile(previewOut, true)).loudness;
+          } catch {
+            loudness = undefined;
+          }
+        }
+        previewKey = key;
+        previewInfo = { duration: result.duration, loudness };
+        return previewInfo;
+      });
+      renderQueue = job.catch(() => undefined);
+      pending = job.finally(() => mixRenders.delete(key));
+      mixRenders.set(key, pending);
+    }
+    return pending;
+  }
 
   const server = http.createServer(async (req, res) => {
     try {
@@ -217,17 +273,14 @@ export function startPreviewServer(projectDir: string, port = 4500): void {
         }
 
         const stat = fs.statSync(target);
-        const key = `${target}:${stat.mtimeMs}:${inSec}:${durationSec}:${bins}`;
-        let peaks = peakCache.get(key);
-        if (!peaks) {
-          const data = await extractAudioPeaks(target, {
-            startSec: inSec > 0 ? inSec : undefined,
-            durationSec: durationSec > 0 ? durationSec : undefined,
-            bins,
-          });
-          peaks = data.peaks;
-          peakCache.set(key, peaks);
+        const key = `${target}:${stat.mtimeMs}:${stat.size}`;
+        let pending = envelopes.get(key);
+        if (!pending) {
+          pending = extractPeakEnvelope(target);
+          envelopes.set(key, pending);
+          pending.catch(() => envelopes.delete(key));
         }
+        const peaks = slicePeakEnvelope(await pending, inSec, durationSec, bins);
 
         res.writeHead(200, { "Content-Type": "application/json; charset=utf-8" });
         res.end(JSON.stringify({ peaks }));
@@ -275,22 +328,11 @@ export function startPreviewServer(projectDir: string, port = 4500): void {
       }
 
       if (reqPath === "/__api/render-preview" && req.method === "POST") {
-        const previewOut = path.join(resolvedRoot, ".hyperaudio", "preview.wav");
-        const result = await renderProject({
-          projectDir: resolvedRoot,
-          outPath: previewOut,
-          format: "wav",
-        });
-        let loudness: unknown;
-        try {
-          loudness = (await probeAudioFile(previewOut, true)).loudness;
-        } catch {
-          loudness = undefined;
-        }
+        const info = await ensureMixRender();
         sendJson(res, 200, {
           url: `/.hyperaudio/preview.wav?t=${Date.now()}`,
-          duration: result.duration,
-          loudness,
+          duration: info.duration,
+          loudness: info.loudness,
         });
         return;
       }
@@ -310,7 +352,8 @@ export function startPreviewServer(projectDir: string, port = 4500): void {
           .slice(0, 16);
         const out = path.join(resolvedRoot, ".hyperaudio", "cache", `spec-${key}.png`);
         if (!fs.existsSync(out)) {
-          await renderSpectrogram({ target: resolvedRoot, outPath: out, width, height, legend: false, trackId: track });
+          if (!track) await ensureMixRender();
+          await renderSpectrogram({ target: track ? resolvedRoot : previewOut, outPath: out, width, height, legend: false, trackId: track });
         }
         serveFileWithRange(req, res, out);
         return;
@@ -348,13 +391,13 @@ export function startPreviewServer(projectDir: string, port = 4500): void {
     ignoreInitial: true,
   });
 
-  watcher.on("all", () => {
+  function broadcast(message: unknown): void {
     for (const client of wss.clients) {
-      if (client.readyState === 1) {
-        client.send(JSON.stringify({ type: "reload" }));
-      }
+      if (client.readyState === 1) client.send(JSON.stringify(message));
     }
-  });
+  }
+
+  watcher.on("all", () => broadcast({ type: "reload" }));
 
   server.on("error", (err: NodeJS.ErrnoException) => {
     console.error(`Failed to start Hyperaudio Studio on port ${port}: ${err.message}`);

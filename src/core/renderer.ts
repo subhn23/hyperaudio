@@ -201,6 +201,30 @@ export async function renderProject(opts: RenderOptions): Promise<RenderResult> 
   const report = (stage: RenderProgress["stage"], lo: number, hi: number) =>
     opts.onProgress ? (f: number) => opts.onProgress!({ stage, fraction: lo + (hi - lo) * f }) : undefined;
 
+  // Without loudnorm there is nothing to measure, so skip the large intermediate file.
+  if (!opts.range && !opts.coverArt && (opts.skipMaster || !mix.master.loudnorm?.enabled)) {
+    const chain = opts.skipMaster ? [] : buildMasterChain(mix);
+    if (opts.dither !== false && bitDepth === 16 && (format === "wav" || format === "flac")) {
+      chain.push("aresample=osf=s16:dither_method=triangular");
+    }
+    await runFfmpeg(
+      [
+        ...plan.inputArgs,
+        "-filter_complex",
+        chain.length ? `${plan.filterComplex};${plan.outputMap}${chain.join(",")}[out_final]` : plan.filterComplex,
+        "-map",
+        chain.length ? "[out_final]" : plan.outputMap,
+        ...codecArgsForFormat(format, outRate, outChannels, opts.bitrate, bitDepth),
+        ...Object.entries(tags).flatMap(([k, v]) => ["-metadata", `${k}=${v}`]),
+        resolvedOut,
+      ],
+      plan.duration,
+      report("mix", 0, 1)
+    );
+    opts.onProgress?.({ stage: "master", fraction: 1 });
+    return { outPath: resolvedOut, format, duration: outDuration, sampleRate: outRate, channels: outChannels, bitDepth };
+  }
+
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "hyperaudio-"));
   const stage1 = path.join(tmpDir, "mix.wav");
   try {

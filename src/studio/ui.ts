@@ -17,7 +17,8 @@ header { min-height: 52px; background: #111827; border-bottom: 1px solid #1e293b
 .badge { background: #0a7690; color: #fff; font-size: 11px; padding: 2px 8px; border-radius: 999px; }
 .transport, .controls, .edit-tools { display: flex; align-items: center; gap: 6px; }
 .timecode { font-family: ui-monospace, SFMono-Regular, monospace; background: #0f172a; border: 1px solid #334155; padding: 4px 10px; border-radius: 6px; font-size: 13px; min-width: 100px; text-align: center; }
-button { background: #1e293b; color: #e2e8f0; border: 1px solid #334155; padding: 6px 11px; border-radius: 6px; cursor: pointer; font-size: 12px; }
+button svg { width: 14px; height: 14px; flex-shrink: 0; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+button { display: inline-flex; align-items: center; justify-content: center; gap: 5px; white-space: nowrap; background: #1e293b; color: #e2e8f0; border: 1px solid #334155; padding: 6px 11px; border-radius: 6px; cursor: pointer; font-size: 12px; }
 button:hover:not(:disabled) { background: #283548; }
 button:disabled { opacity: 0.4; cursor: default; }
 button.primary { background: #0a7690; border-color: #0e8aa8; color: #fff; }
@@ -124,10 +125,46 @@ const STUDIO_JS = String.raw`
   var masterAudio = null, lastMasterInfo = '';
   var reloadTimer = null;
 
+  var ICONS = {
+    start: '<path d="M6 5v14M19 5l-10 7 10 7z"/>',
+    play: '<path d="M7 4l13 8-13 8z"/>',
+    pause: '<path d="M8 5v14M16 5v14"/>',
+    stop: '<rect x="6" y="6" width="12" height="12" rx="1"/>',
+    undo: '<path d="M9 7L4 12l5 5M4 12h11a5 5 0 0 1 0 10h-2"/>',
+    redo: '<path d="M15 7l5 5-5 5M20 12H9a5 5 0 0 0 0 10h2"/>',
+    split: '<circle cx="6" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M8.5 8L20 18M8.5 16L20 6"/>',
+    duplicate: '<rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5a1 1 0 0 1 1-1h9"/>',
+    trash: '<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/>',
+    marker: '<path d="M6 21V4M6 4h12l-3 4 3 4H6"/>',
+    region: '<path d="M5 4v16M19 4v16M9 12h6"/>',
+    snap: '<path d="M6 4v8a6 6 0 0 0 12 0V4h-4v8a2 2 0 0 1-4 0V4z"/>',
+    zoomOut: '<circle cx="11" cy="11" r="7"/><path d="M21 21l-5-5M8 11h6"/>',
+    zoomIn: '<circle cx="11" cy="11" r="7"/><path d="M21 21l-5-5M8 11h6M11 8v6"/>',
+    fit: '<path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/>',
+    spec: '<path d="M4 10v4M8 6v12M12 3v18M16 7v10M20 10v4"/>',
+    live: '<circle cx="12" cy="12" r="3"/><path d="M6 6a9 9 0 0 0 0 12M18 6a9 9 0 0 1 0 12"/>',
+    render: '<path d="M13 3L5 14h6l-1 7 8-11h-6z"/>',
+    reload: '<path d="M20 11a8 8 0 1 0-2 6M20 5v6h-6"/>',
+    mute: '<path d="M4 9h4l5-4v14l-5-4H4zM17 9l5 6M22 9l-5 6"/>',
+    solo: '<path d="M4 15v-3a8 8 0 0 1 16 0v3"/><rect x="4" y="14" width="4" height="6" rx="1"/><rect x="16" y="14" width="4" height="6" rx="1"/>',
+    auto: '<path d="M3 17l6-8 5 5 7-9"/>'
+  };
+  function setBtn(btn, icon, label) {
+    btn.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true">' + ICONS[icon] + '</svg>';
+    if (label) { var sp = document.createElement('span'); sp.textContent = label; btn.appendChild(sp); }
+  }
+  document.querySelectorAll('button[data-icon]').forEach(function (b) { setBtn(b, b.dataset.icon, b.textContent.trim()); });
+
   /* ---------- helpers ---------- */
   function fmtTime(sec) {
-    var s = Math.max(0, sec), m = Math.floor(s / 60);
-    return String(m).padStart(2, '0') + ':' + (s % 60).toFixed(2).padStart(5, '0');
+    var s = Math.max(0, sec), h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60;
+    return (h ? h + ':' : '') + String(m).padStart(2, '0') + ':' + (s % 60).toFixed(2).padStart(5, '0');
+  }
+  function fmtTick(sec, step) {
+    if (step < 1) return sec.toFixed(1) + 's';
+    var h = Math.floor(sec / 3600), m = Math.floor(sec / 60) % 60, s = Math.round(sec % 60);
+    if (sec < 60) return s + 's';
+    return (h ? h + ':' + String(m).padStart(2, '0') : m) + ':' + String(s).padStart(2, '0');
   }
   function round3(n) { return Math.round(n * 1000) / 1000; }
   function dbToLin(db) { return Math.pow(10, db / 20); }
@@ -245,8 +282,41 @@ const STUDIO_JS = String.raw`
     if (playing && mode === 'live') { stopSources(); startLive(); }
   }
 
-  function setPps(next) { pxPerSec = Math.min(400, Math.max(3, next)); renderTimeline(); }
-  function fitTimeline() { setPps(Math.max(300, el.scroll.clientWidth - 60) / Math.max(1, totalDuration)); }
+  function fitPps() { return Math.max(300, el.scroll.clientWidth - 60) / Math.max(1, totalDuration); }
+  /* The lower limit is whatever fits the whole mix on screen, however long it is. */
+  function setPps(next, anchorX) {
+    var ax = anchorX === undefined ? el.scroll.clientWidth / 2 : anchorX;
+    var anchor = (el.scroll.scrollLeft + ax) / pxPerSec;
+    pxPerSec = Math.min(400, Math.max(Math.min(3, fitPps()), next));
+    renderTimeline();
+    el.scroll.scrollLeft = anchor * pxPerSec - ax;
+    refreshView();
+  }
+  function fitTimeline() { setPps(fitPps()); el.scroll.scrollLeft = 0; refreshView(); }
+
+  /* Only the visible part of the ruler and waveforms is drawn. */
+  function renderTicks() {
+    el.ruler.querySelectorAll('.tick').forEach(function (n) { n.remove(); });
+    var steps = [0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600, 7200];
+    var step = steps.filter(function (s) { return s * pxPerSec >= 60; })[0] || steps[steps.length - 1];
+    var from = Math.floor(Math.max(0, el.scroll.scrollLeft - 200) / pxPerSec / step) * step;
+    var to = Math.min(totalDuration, (el.scroll.scrollLeft + el.scroll.clientWidth + 200) / pxPerSec);
+    for (var s = from; s <= to; s += step) {
+      var tick = document.createElement('div');
+      tick.className = 'tick';
+      tick.style.left = (s * pxPerSec) + 'px';
+      tick.textContent = fmtTick(s, step);
+      el.ruler.appendChild(tick);
+    }
+  }
+  var viewRaf = null;
+  function refreshView() {
+    cancelAnimationFrame(viewRaf);
+    viewRaf = requestAnimationFrame(function () {
+      renderTicks();
+      el.lanes.querySelectorAll('.clip').forEach(function (n) { if (n.redraw) n.redraw(); });
+    });
+  }
 
   function updatePlayheadUI() {
     var pos = Math.min(totalDuration, Math.max(0, playOffset));
@@ -272,18 +342,11 @@ const STUDIO_JS = String.raw`
 
   function renderTimeline() {
     if (!S.check) return;
-    var width = Math.max(el.scroll.clientWidth, Math.ceil(totalDuration * pxPerSec) + 80);
+    var width = Math.max(el.scroll.clientWidth, Math.ceil(totalDuration * pxPerSec) + 40);
     el.inner.style.width = width + 'px';
 
     el.ruler.innerHTML = '';
-    var step = pxPerSec >= 120 ? 0.5 : pxPerSec >= 60 ? 1 : pxPerSec >= 20 ? 5 : pxPerSec >= 8 ? 15 : 30;
-    for (var s = 0; s <= totalDuration + step; s += step) {
-      var tick = document.createElement('div');
-      tick.className = 'tick';
-      tick.style.left = (s * pxPerSec) + 'px';
-      tick.textContent = (step < 1 ? s.toFixed(1) : s) + 's';
-      el.ruler.appendChild(tick);
-    }
+    renderTicks();
     renderMarkers();
 
     el.trackHeaders.innerHTML = '';
@@ -295,6 +358,7 @@ const STUDIO_JS = String.raw`
     });
     updateSpec();
     updatePlayheadUI();
+    refreshView();
   }
 
   function buildHeader(rt, cfg) {
@@ -313,7 +377,7 @@ const STUDIO_JS = String.raw`
       '<div><div class="track-title"><span></span><span class="role-pill"></span></div><div class="track-meta"></div></div>' +
       '<div class="slider-row"><label title="Reset gain">Gain</label><input type="range" min="-60" max="12" step="0.5"><span></span></div>' +
       '<div class="slider-row"><label title="Reset pan">Pan</label><input type="range" min="-1" max="1" step="0.05"><span></span></div>' +
-      '<div class="track-btns"><button data-act="mute">M</button><button data-act="solo">S</button><button data-act="auto" title="Automation lane: off, gain, pan. Click the lane to add a point, drag to move, double-click a point to delete">A</button></div>' +
+      '<div class="track-btns"><button data-act="mute" title="Mute"></button><button data-act="solo" title="Solo"></button><button data-act="auto" title="Automation lane: off, gain, pan. Click the lane to add a point, drag to move, double-click a point to delete"></button></div>' +
       '<canvas class="track-meter" width="5" height="94"></canvas>';
     hdr.querySelector('.track-title span').textContent = cfg.name || rt.id;
     hdr.querySelector('.role-pill').textContent = cfg.role;
@@ -332,10 +396,12 @@ const STUDIO_JS = String.raw`
     labels[0].addEventListener('click', function () { edit('setTrack', { trackId: rt.id, patch: { gainDb: 0 } }); });
     labels[1].addEventListener('click', function () { edit('setTrack', { trackId: rt.id, patch: { pan: 0 } }); });
     var mute = hdr.querySelector('[data-act=mute]'), solo = hdr.querySelector('[data-act=solo]');
+    setBtn(mute, 'mute', 'M'); setBtn(solo, 'solo', 'S');
     if (cfg.mute) mute.classList.add('muted');
     if (cfg.solo) solo.classList.add('soloed');
     var autoBtn = hdr.querySelector('[data-act=auto]');
-    if (autoView[rt.id]) { autoBtn.classList.add('auto-on'); autoBtn.textContent = 'A' + AUTO[autoView[rt.id]].label; }
+    setBtn(autoBtn, 'auto', autoView[rt.id] ? 'A' + AUTO[autoView[rt.id]].label : 'A');
+    if (autoView[rt.id]) autoBtn.classList.add('auto-on');
     autoBtn.addEventListener('click', function () { cycleAutoView(rt.id); });
     mute.addEventListener('click', function () { edit('setTrack', { trackId: rt.id, patch: { mute: !cfg.mute } }); });
     solo.addEventListener('click', function () { edit('setTrack', { trackId: rt.id, patch: { solo: !cfg.solo } }); });
@@ -376,7 +442,7 @@ const STUDIO_JS = String.raw`
   function buildAutoLayer(rt, cfg, param) {
     var NS = 'http://www.w3.org/2000/svg', def = AUTO[param], PAD = 10;
     var svg = document.createElementNS(NS, 'svg');
-    var W = Math.max(el.scroll.clientWidth, Math.ceil(totalDuration * pxPerSec) + 80);
+    var W = Math.max(el.scroll.clientWidth, Math.ceil(totalDuration * pxPerSec) + 40);
     svg.setAttribute('class', 'auto-layer');
     svg.setAttribute('width', W); svg.setAttribute('height', LANE_H);
     var pts = (((cfg.automation || {})[param]) || []).map(function (k) { return { t: k.t, value: k.value }; })
@@ -467,8 +533,8 @@ const STUDIO_JS = String.raw`
     lbl.textContent = clip.id + ' (' + clip.duration.toFixed(1) + 's)';
     c.appendChild(lbl);
     var cvs = document.createElement('canvas');
-    cvs.width = Math.max(20, Math.round(clip.duration * pxPerSec));
     cvs.height = 90;
+    cvs.style.position = 'absolute';
     c.appendChild(cvs);
     ['h-l', 'h-r'].forEach(function (cls) { var h = document.createElement('div'); h.className = cls; h.dataset.mode = cls === 'h-l' ? 'trimL' : 'trimR'; c.appendChild(h); });
     var fi = document.createElement('div'); fi.className = 'fade-h'; fi.dataset.mode = 'fadeIn'; fi.style.left = (clip.fadeIn * pxPerSec) + 'px'; fi.title = 'Fade in ' + clip.fadeIn.toFixed(2) + 's (drag)';
@@ -478,12 +544,23 @@ const STUDIO_JS = String.raw`
       var modeAttr = e.target.dataset && e.target.dataset.mode;
       startClipDrag(e, c, clip, rt, modeAttr || 'move');
     });
-    drawClip(cvs, clip, color);
+    var lastView = '';
+    c.redraw = function () {
+      var full = Math.max(6, clip.duration * pxPerSec), left = clip.start * pxPerSec;
+      var from = Math.max(0, el.scroll.scrollLeft - left - 300);
+      var to = Math.min(full, el.scroll.scrollLeft + el.scroll.clientWidth - left + 300);
+      var view = Math.round(from) + ':' + Math.round(to);
+      if (to <= from || view === lastView) return;
+      lastView = view;
+      drawClip(cvs, clip, color, from, to, full);
+    };
     return c;
   }
 
-  function drawFades(ctx2, w, h, clip, color) {
+  function drawFades(ctx2, w, h, clip, from) {
     ctx2.strokeStyle = '#ffffffaa'; ctx2.lineWidth = 1;
+    ctx2.save();
+    ctx2.translate(-from, 0);
     if (clip.fadeIn > 0) {
       var x = Math.min(w, clip.fadeIn * pxPerSec);
       ctx2.fillStyle = 'rgba(0,0,0,0.35)';
@@ -496,26 +573,40 @@ const STUDIO_JS = String.raw`
       ctx2.beginPath(); ctx2.moveTo(w, 0); ctx2.lineTo(x2, 0); ctx2.lineTo(w, h); ctx2.closePath(); ctx2.fill();
       ctx2.beginPath(); ctx2.moveTo(x2, 0); ctx2.lineTo(w, h); ctx2.stroke();
     }
+    ctx2.restore();
   }
 
-  async function drawClip(canvas, clip, color) {
-    var bins = Math.min(800, Math.max(24, Math.floor(canvas.width / 2)));
-    var url = '/__api/peaks?src=' + encodeURIComponent(clip.src) + '&in=' + clip.in + '&duration=' + (clip.duration * clip.speed) + '&bins=' + bins;
+  var peakRequests = new Map();
+  function fetchPeaks(url) {
+    if (!peakRequests.has(url)) {
+      if (peakRequests.size > 200) peakRequests.delete(peakRequests.keys().next().value);
+      peakRequests.set(url, fetch(url).then(function (r) { return r.ok ? r.json() : null; }).catch(function () { return null; }));
+    }
+    return peakRequests.get(url);
+  }
+  /* from/to/full are clip-relative pixels; the canvas covers only from..to. */
+  async function drawClip(canvas, clip, color, from, to, full) {
+    var span = clip.duration * clip.speed, width = Math.max(1, Math.round(to - from));
+    var reversed = clip.config && clip.config.reverse;
+    var a = from / full, b = to / full;
+    var start = clip.in + (reversed ? 1 - b : a) * span;
+    var bins = Math.min(4000, Math.max(24, Math.floor(width / 2)));
+    var url = '/__api/peaks?src=' + encodeURIComponent(clip.src) + '&in=' + round3(start) + '&duration=' + round3((b - a) * span) + '&bins=' + bins;
+    var data = await fetchPeaks(url);
+    canvas.width = width;
+    canvas.style.left = from + 'px';
+    canvas.style.width = width + 'px';
     var ctx2 = canvas.getContext('2d');
-    try {
-      var res = await fetch(url);
-      if (res.ok) {
-        var data = await res.json(), peaks = data.peaks;
-        ctx2.fillStyle = color;
-        var mid = canvas.height / 2, maxH = canvas.height / 2 - 12;
-        var peakList = clip.config && clip.config.reverse ? peaks.slice().reverse() : peaks;
-        for (var i = 0; i < peakList.length; i++) {
-          var x = (i / peakList.length) * canvas.width, h = Math.max(2, peakList[i] * maxH * 2);
-          ctx2.fillRect(x, mid - h / 2, Math.max(1, canvas.width / peakList.length - 0.5), h);
-        }
+    if (data) {
+      ctx2.fillStyle = color;
+      var mid = canvas.height / 2, maxH = canvas.height / 2 - 12;
+      var peakList = reversed ? data.peaks.slice().reverse() : data.peaks;
+      for (var i = 0; i < peakList.length; i++) {
+        var x = (i / peakList.length) * width, h = Math.max(2, peakList[i] * maxH * 2);
+        ctx2.fillRect(x, mid - h / 2, Math.max(1, width / peakList.length - 0.5), h);
       }
-    } catch (e) { /* peaks are cosmetic */ }
-    drawFades(ctx2, canvas.width, canvas.height, clip, color);
+    }
+    drawFades(ctx2, full, canvas.height, clip, from);
   }
 
   /* ---------- clip dragging ---------- */
@@ -707,10 +798,15 @@ const STUDIO_JS = String.raw`
   function updateSpec() {
     el.specPanel.style.display = showSpec ? 'block' : 'none';
     if (!showSpec) return;
-    var w = Math.min(8000, Math.max(200, Math.round(totalDuration * pxPerSec)));
     el.specImg.style.width = (totalDuration * pxPerSec) + 'px';
-    var key = (S.raw ? JSON.stringify(S.raw).length : 0);
-    el.specImg.src = '/__api/spectrogram?w=' + w + '&h=160&k=' + key + '&z=' + Math.round(pxPerSec);
+    var text = JSON.stringify(S.raw || {});
+    var key = text.split('').reduce(function (a, c) { return (a * 31 + c.charCodeAt(0)) | 0; }, 7);
+    var src = '/__api/spectrogram?w=4000&h=160&k=' + key;
+    if (el.specImg.getAttribute('src') === src) return;
+    status('Building spectrogram (renders the mix once; long mixes take a while)…');
+    el.specImg.onload = function () { status('Spectrogram ready'); };
+    el.specImg.onerror = function () { status('Spectrogram failed', true); el.specImg.removeAttribute('src'); };
+    el.specImg.src = src;
   }
 
   /* ---------- realtime engine ---------- */
@@ -785,16 +881,48 @@ const STUDIO_JS = String.raw`
     inp.connect(split); split.connect(gl, 0); split.connect(gr, 1); gl.connect(merge, 0, 0); gr.connect(merge, 0, 1);
     return { input: inp, output: merge, gl: gl, gr: gr };
   }
-  function curveArray(fn, t0, t1, rate) {
-    var n = Math.max(2, Math.ceil((t1 - t0) * rate) + 1), arr = new Float32Array(n);
-    for (var i = 0; i < n; i++) arr[i] = fn(t0 + (t1 - t0) * (i / (n - 1)));
-    return arr;
-  }
-  function applyCurve(param, arr, when, dur) {
+  /* Schedule fn(t) as linear ramps between its breakpoints (t from t0..t1, starting at ctx time 'when'). */
+  function scheduleRamps(param, fn, breaks, t0, t1, when) {
+    var pts = [t0, t1].concat(breaks.filter(function (t) { return t > t0 && t < t1; })).sort(function (a, b) { return a - b; });
     param.cancelScheduledValues(0);
-    param.setValueAtTime(arr[0], 0);
-    if (arr.length >= 2 && dur > 0.001) param.setValueCurveAtTime(arr, when, dur);
+    param.setValueAtTime(fn(t0), 0);
+    param.setValueAtTime(fn(t0), when);
+    for (var i = 1; i < pts.length; i++) {
+      var a = pts[i - 1], b = pts[i];
+      if (b <= a) continue;
+      var steps = Math.abs(fn(a) - fn(b)) < 1e-4 && Math.abs(fn((a + b) / 2) - fn(a)) < 1e-4 ? 1 : 24;
+      for (var k = 1; k <= steps; k++) {
+        var t = a + (b - a) * k / steps;
+        param.linearRampToValueAtTime(fn(t), when + (t - t0));
+      }
+    }
   }
+  function kfTimes(kfs) { return (kfs || []).map(function (k) { return k.t; }); }
+
+  /* Long clips play straight from the source file, so nothing has to be converted or decoded first. */
+  var STREAM_SECONDS = 600;
+  function canStream(clip) {
+    var cfg = clip.config || {};
+    return clip.duration > STREAM_SECONDS && !clip.loop && !cfg.reverse && !(cfg.fx && cfg.fx.length);
+  }
+  function mediaEvent(a, name) {
+    return new Promise(function (resolve, reject) {
+      a.addEventListener(name, resolve, { once: true });
+      a.addEventListener('error', function () { reject(new Error('cannot play ' + a.src)); }, { once: true });
+    });
+  }
+  async function openStream(clip, offIn) {
+    var a = new Audio();
+    a.preload = 'auto';
+    var meta = mediaEvent(a, 'loadedmetadata');
+    a.src = '/' + clip.src.replace(/^\.\//, '').split('/').map(encodeURIComponent).join('/');
+    await meta;
+    a.playbackRate = clip.speed;
+    var at = clip.in + offIn * clip.speed;
+    if (at > 0) { var seeked = mediaEvent(a, 'seeked'); a.currentTime = at; await seeked; }
+    return a;
+  }
+  function releaseStream(a) { a.pause(); a.removeAttribute('src'); a.load(); }
 
   function clipGainFn(clip) {
     var cfg = clip.config || {};
@@ -855,10 +983,18 @@ const STUDIO_JS = String.raw`
       for (var i = 0; i < S.check.tracks.length; i++) {
         var rt = S.check.tracks[i];
         if (!act.active.some(function (t) { return t.id === rt.id; })) continue;
-        for (var j = 0; j < rt.clips.length; j++) buffers.set(rt.clips[j].id, await getBuffer(rt.clips[j]));
+        for (var j = 0; j < rt.clips.length; j++) {
+          var c = rt.clips[j];
+          if (c.start + c.duration <= playOffset) continue;
+          if (canStream(c)) buffers.set(c.id, { media: await openStream(c, Math.max(0, playOffset - c.start)) });
+          else buffers.set(c.id, await getBuffer(c));
+        }
       }
     } catch (e) { status('Playback error: ' + e.message, true); return; }
-    if (token !== startToken) return;
+    if (token !== startToken) {
+      buffers.forEach(function (b) { if (b.media) releaseStream(b.media); });
+      return;
+    }
 
     var master = buildMasterNodes();
     g = { master: master, tracks: {}, ducks: [] };
@@ -874,17 +1010,14 @@ const STUDIO_JS = String.raw`
       var gain = ctx.createGain(); gain.gain.value = dbToLin(t.gainDb || 0);
       cur.connect(gain); cur = gain;
       var autoG = t.automation && t.automation.gainDb;
-      if (autoG) {
-        var arr = curveArray(function (tt) { return dbToLin((t.gainDb || 0) + kfValue(autoG, tt)); }, offsetAtStart, Math.max(offsetAtStart + 0.05, totalDuration), 50);
-        applyCurve(gain.gain, arr, baseTime, Math.max(offsetAtStart + 0.05, totalDuration) - offsetAtStart);
-      }
+      var end = Math.max(offsetAtStart + 0.05, totalDuration);
+      if (autoG) scheduleRamps(gain.gain, function (tt) { return dbToLin((t.gainDb || 0) + kfValue(autoG, tt)); }, kfTimes(autoG), offsetAtStart, end, baseTime);
       var pan = makePan(t.pan || 0);
       cur.connect(pan.input); cur = pan.output;
       var autoP = t.automation && t.automation.pan;
       if (autoP) {
-        var end = Math.max(offsetAtStart + 0.05, totalDuration);
-        applyCurve(pan.gl.gain, curveArray(function (tt) { return panGains(kfValue(autoP, tt))[0]; }, offsetAtStart, end, 50), baseTime, end - offsetAtStart);
-        applyCurve(pan.gr.gain, curveArray(function (tt) { return panGains(kfValue(autoP, tt))[1]; }, offsetAtStart, end, 50), baseTime, end - offsetAtStart);
+        scheduleRamps(pan.gl.gain, function (tt) { return panGains(kfValue(autoP, tt))[0]; }, kfTimes(autoP), offsetAtStart, end, baseTime);
+        scheduleRamps(pan.gr.gain, function (tt) { return panGains(kfValue(autoP, tt))[1]; }, kfTimes(autoP), offsetAtStart, end, baseTime);
       }
       var duck = ctx.createGain();
       cur.connect(duck); cur = duck;
@@ -905,18 +1038,31 @@ const STUDIO_JS = String.raw`
         var clipEnd = clip.start + clip.duration;
         if (clipEnd <= offsetAtStart) return;
         var buf = buffers.get(clip.id);
-        var src = ctx.createBufferSource(); src.buffer = buf;
         var cg = ctx.createGain();
         var offIn = Math.max(0, offsetAtStart - clip.start), remaining = clip.duration - offIn;
         var fn = clipGainFn(clip);
-        applyCurve(cg.gain, curveArray(function (tt) { return fn(offIn + tt); }, 0, remaining, 100), T(Math.max(clip.start, offsetAtStart)), remaining);
-        src.connect(cg);
+        var when = T(Math.max(clip.start, offsetAtStart));
+        var breaks = kfTimes(clip.config && clip.config.automation && clip.config.automation.gainDb)
+          .concat([clip.fadeIn || 0, clip.duration - (clip.fadeOut || 0)]);
+        scheduleRamps(cg.gain, fn, breaks, offIn, clip.duration, when);
         var out = cg, cp = clip.config && clip.config.pan;
         if (cp) { var pn = makePan(cp); cg.connect(pn.input); out = pn.output; }
         out.connect(node.input);
-        var when = T(Math.max(clip.start, offsetAtStart));
-        src.start(when, Math.min(offIn, Math.max(0, buf.duration - 0.001)), Math.max(0.01, remaining));
-        srcNodes.push(src);
+        if (buf.media) {
+          var media = buf.media, norm = ctx.createGain();
+          norm.gain.value = dbToLin(clip.normalizeGainDb || 0);
+          var tail = chainEq(clip.config && clip.config.eq, ctx.createMediaElementSource(media));
+          tail.connect(norm); norm.connect(cg);
+          var wait = Math.max(0, (when - ctx.currentTime) * 1000);
+          var startTimer = setTimeout(function () { media.play().catch(function (e) { status('Playback error: ' + e.message, true); }); }, wait);
+          var endTimer = setTimeout(function () { media.pause(); }, wait + remaining * 1000);
+          srcNodes.push({ stop: function () { clearTimeout(startTimer); clearTimeout(endTimer); releaseStream(media); } });
+        } else {
+          var src = ctx.createBufferSource(); src.buffer = buf;
+          src.connect(cg);
+          src.start(when, Math.min(offIn, Math.max(0, buf.duration - 0.001)), Math.max(0.01, remaining));
+          srcNodes.push(src);
+        }
       });
     });
     // approximate sidechain ducking
@@ -928,7 +1074,7 @@ const STUDIO_JS = String.raw`
     });
     duckTimer = setInterval(duckTick, 20);
     playing = true;
-    el.playBtn.textContent = 'Pause';
+    setBtn(el.playBtn, 'pause', 'Pause');
     status('Playing live preview');
     tick();
   }
@@ -1038,7 +1184,7 @@ const STUDIO_JS = String.raw`
     if (mode === 'master' && masterAudio) masterAudio.pause();
     stopSources();
     cancelAnimationFrame(rafId);
-    el.playBtn.textContent = 'Play';
+    setBtn(el.playBtn, 'play', 'Play');
     drawMasterMeter(0, 0);
     drawTrackMeters();
     updatePlayheadUI();
@@ -1048,7 +1194,7 @@ const STUDIO_JS = String.raw`
     playing = false;
     playOffset = 0;
     if (masterAudio) { masterAudio.pause(); masterAudio.currentTime = 0; }
-    el.playBtn.textContent = 'Play';
+    setBtn(el.playBtn, 'play', 'Play');
     updatePlayheadUI();
   }
   function togglePlay() {
@@ -1056,7 +1202,7 @@ const STUDIO_JS = String.raw`
     if (mode === 'master' && masterAudio) {
       masterAudio.currentTime = playOffset;
       masterAudio.play();
-      playing = true; el.playBtn.textContent = 'Pause'; tick();
+      playing = true; setBtn(el.playBtn, 'pause', 'Pause'); tick();
     } else startLive();
   }
   function seekTo(sec) {
@@ -1069,7 +1215,7 @@ const STUDIO_JS = String.raw`
   }
 
   async function renderMasterPreview() {
-    el.masterBtn.disabled = true; el.masterBtn.textContent = 'Rendering…';
+    el.masterBtn.disabled = true; setBtn(el.masterBtn, 'render', 'Rendering…');
     status('Running FFmpeg mix, master chain and loudnorm…');
     try {
       var res = await post('/__api/render-preview', {});
@@ -1084,14 +1230,14 @@ const STUDIO_JS = String.raw`
       }
       masterAudio.currentTime = playOffset;
       await masterAudio.play();
-      playing = true; el.playBtn.textContent = 'Pause';
+      playing = true; setBtn(el.playBtn, 'pause', 'Pause');
       status('Playing rendered FFmpeg master — press "Live" to return to live preview');
       $('liveBtn').style.display = '';
       tick();
     } catch (e) {
       status('Render error: ' + e.message, true);
     } finally {
-      el.masterBtn.disabled = false; el.masterBtn.textContent = 'Render Master Preview';
+      el.masterBtn.disabled = false; setBtn(el.masterBtn, 'render', 'Render Master Preview');
     }
   }
   function backToLive() {
@@ -1112,11 +1258,11 @@ const STUDIO_JS = String.raw`
   el.scroll.addEventListener('wheel', function (e) {
     if (!(e.ctrlKey || e.metaKey)) return;
     e.preventDefault();
-    var rect = el.scroll.getBoundingClientRect(), anchor = (e.clientX - rect.left + el.scroll.scrollLeft) / pxPerSec;
-    setPps(pxPerSec * (e.deltaY < 0 ? 1.15 : 1 / 1.15));
-    el.scroll.scrollLeft = anchor * pxPerSec - (e.clientX - rect.left);
+    var rect = el.scroll.getBoundingClientRect();
+    setPps(pxPerSec * (e.deltaY < 0 ? 1.15 : 1 / 1.15), e.clientX - rect.left);
   }, { passive: false });
-  el.scroll.addEventListener('scroll', function () { el.trackHeaders.style.transform = 'translateY(' + (-el.scroll.scrollTop) + 'px)'; });
+  el.scroll.addEventListener('scroll', function () { el.trackHeaders.style.transform = 'translateY(' + (-el.scroll.scrollTop) + 'px)'; refreshView(); });
+  window.addEventListener('resize', function () { renderTimeline(); });
 
   window.addEventListener('keydown', function (e) {
     var tag = e.target && e.target.tagName;
@@ -1143,7 +1289,9 @@ const STUDIO_JS = String.raw`
   ws.onclose = function () { el.wsDot.classList.remove('connected'); };
   ws.onmessage = function (e) {
     var msg = JSON.parse(e.data);
+    if (msg.type === 'progress') { if (el.masterBtn.disabled) setBtn(el.masterBtn, 'render', 'Rendering ' + Math.round(msg.fraction * 100) + '%'); return; }
     if (msg.type !== 'reload') return;
+    peakRequests.clear();
     clearTimeout(reloadTimer);
     reloadTimer = setTimeout(function () {
       if (dragging) return;
@@ -1154,7 +1302,7 @@ const STUDIO_JS = String.raw`
 
   window.studio = {
     seekTo: seekTo, togglePlay: togglePlay, stopPlayback: stopPlayback, setPps: setPps, fit: fitTimeline,
-    zoomIn: function () { setPps(pxPerSec * 1.35); }, zoomOut: function () { setPps(pxPerSec * 0.75); },
+    zoomIn: function () { setPps(pxPerSec * 1.6); }, zoomOut: function () { setPps(pxPerSec / 1.6); },
     renderMaster: renderMasterPreview, live: backToLive, reload: loadMix,
     undo: undo, redo: redo, split: splitSelected, dup: duplicateSelected, del: deleteSelected,
     marker: function () { addMarker(false); }, region: function () { addMarker(true); },
@@ -1185,30 +1333,30 @@ export function getStudioHtml(projectName: string): string {
       <span class="badge">${safeName}</span>
     </div>
     <div class="transport">
-      <button onclick="studio.seekTo(0)" title="Home">|&lt;</button>
-      <button class="primary" id="playBtn" onclick="studio.togglePlay()" title="Space">Play</button>
-      <button onclick="studio.stopPlayback()">Stop</button>
+      <button onclick="studio.seekTo(0)" title="Go to start (Home)" aria-label="Go to start" data-icon="start"></button>
+      <button class="primary" id="playBtn" onclick="studio.togglePlay()" title="Space" data-icon="play">Play</button>
+      <button onclick="studio.stopPlayback()" data-icon="stop">Stop</button>
       <div class="timecode" id="timecode">00:00.00</div>
       <canvas id="masterMeter" width="120" height="22" title="Master level (L/R)"></canvas>
     </div>
     <div class="edit-tools">
-      <button id="undoBtn" onclick="studio.undo()" title="Undo (Cmd/Ctrl+Z)" disabled>Undo</button>
-      <button id="redoBtn" onclick="studio.redo()" title="Redo (Cmd/Ctrl+Shift+Z)" disabled>Redo</button>
-      <button onclick="studio.split()" title="Split at playhead (S)">Split</button>
-      <button onclick="studio.dup()" title="Duplicate (Cmd/Ctrl+D)">Duplicate</button>
-      <button onclick="studio.del()" title="Delete (Del)">Delete</button>
-      <button onclick="studio.marker()" title="Marker at playhead (M)">+ Marker</button>
-      <button onclick="studio.region()" title="Region at playhead (Shift+M)">+ Region</button>
-      <button id="snapBtn" onclick="studio.toggleSnap()" title="Snap to clip edges, markers, playhead (hold Shift to bypass)">Snap</button>
+      <button id="undoBtn" onclick="studio.undo()" title="Undo (Cmd/Ctrl+Z)" disabled data-icon="undo">Undo</button>
+      <button id="redoBtn" onclick="studio.redo()" title="Redo (Cmd/Ctrl+Shift+Z)" disabled data-icon="redo">Redo</button>
+      <button onclick="studio.split()" title="Split at playhead (S)" data-icon="split">Split</button>
+      <button onclick="studio.dup()" title="Duplicate (Cmd/Ctrl+D)" data-icon="duplicate">Duplicate</button>
+      <button onclick="studio.del()" title="Delete (Del)" data-icon="trash">Delete</button>
+      <button onclick="studio.marker()" title="Marker at playhead (M)" data-icon="marker">+ Marker</button>
+      <button onclick="studio.region()" title="Region at playhead (Shift+M)" data-icon="region">+ Region</button>
+      <button id="snapBtn" onclick="studio.toggleSnap()" title="Snap to clip edges, markers, playhead (hold Shift to bypass)" data-icon="snap">Snap</button>
     </div>
     <div class="controls">
-      <button onclick="studio.zoomOut()">-</button>
-      <button onclick="studio.zoomIn()">+</button>
-      <button onclick="studio.fit()">Fit</button>
-      <button id="specBtn" onclick="studio.toggleSpec()">Spectrogram</button>
-      <button id="liveBtn" onclick="studio.live()" style="display:none">Live</button>
-      <button id="masterBtn" onclick="studio.renderMaster()">Render Master Preview</button>
-      <button onclick="studio.reload()">Reload</button>
+      <button onclick="studio.zoomOut()" title="Zoom out (-)" aria-label="Zoom out (-)" data-icon="zoomOut"></button>
+      <button onclick="studio.zoomIn()" title="Zoom in (+)" aria-label="Zoom in (+)" data-icon="zoomIn"></button>
+      <button onclick="studio.fit()" data-icon="fit">Fit</button>
+      <button id="specBtn" onclick="studio.toggleSpec()" data-icon="spec">Spectrogram</button>
+      <button id="liveBtn" onclick="studio.live()" style="display:none" data-icon="live">Live</button>
+      <button id="masterBtn" onclick="studio.renderMaster()" data-icon="render">Render Master Preview</button>
+      <button onclick="studio.reload()" data-icon="reload">Reload</button>
     </div>
   </header>
   <div id="issuesBar"></div>

@@ -63,6 +63,64 @@ export async function extractAudioPeaks(
   return { bins, peaks };
 }
 
+/** Envelope resolution used by the Studio: peaks per second of audio. */
+export const ENVELOPE_RATE = 100;
+
+/** Decode a whole file once into a fixed-rate peak envelope (streamed, so memory stays small). */
+export function extractPeakEnvelope(filePath: string): Promise<Float32Array> {
+  const sampleRate = 4000;
+  const window = sampleRate / ENVELOPE_RATE;
+  return new Promise((resolve, reject) => {
+    const child = spawn(
+      "ffmpeg",
+      ["-v", "error", "-i", path.resolve(filePath), "-ac", "1", "-ar", String(sampleRate), "-f", "f32le", "pipe:1"],
+      { stdio: ["ignore", "pipe", "pipe"] }
+    );
+    const peaks: number[] = [];
+    let carry: Buffer = Buffer.alloc(0);
+    let max = 0;
+    let n = 0;
+    let errText = "";
+    child.stdout.on("data", (d: Buffer) => {
+      const buf = carry.length ? Buffer.concat([carry, d]) : d;
+      const usable = buf.length - (buf.length % 4);
+      for (let i = 0; i < usable; i += 4) {
+        const v = Math.abs(buf.readFloatLE(i));
+        if (v > max) max = v;
+        if (++n === window) {
+          peaks.push(Math.min(1, max));
+          max = 0;
+          n = 0;
+        }
+      }
+      carry = buf.subarray(usable);
+    });
+    child.stderr.on("data", (d: Buffer) => {
+      errText += d.toString();
+    });
+    child.on("error", reject);
+    child.on("close", (code) => {
+      if (code !== 0) return reject(new Error(`FFmpeg peak extraction failed (${code}): ${errText}`));
+      if (n > 0) peaks.push(Math.min(1, max));
+      resolve(Float32Array.from(peaks));
+    });
+  });
+}
+
+/** Reduce the part of an envelope starting at `startSec` into `bins` peaks. */
+export function slicePeakEnvelope(env: Float32Array, startSec: number, durationSec: number, bins: number): number[] {
+  const count = Math.max(8, Math.min(4000, bins || 200));
+  const first = Math.max(0, startSec) * ENVELOPE_RATE;
+  const span = durationSec > 0 ? durationSec * ENVELOPE_RATE : Math.max(0, env.length - first);
+  return Array.from({ length: count }, (_, b) => {
+    const from = Math.floor(first + (b * span) / count);
+    const to = Math.max(from + 1, Math.floor(first + ((b + 1) * span) / count));
+    let max = 0;
+    for (let i = from; i < to && i < env.length; i++) if (env[i] > max) max = env[i];
+    return max;
+  });
+}
+
 const ROLE_COLORS: Record<string, [number, number, number]> = {
   voice: [56, 189, 248],
   music: [45, 212, 191],
