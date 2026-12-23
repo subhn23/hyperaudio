@@ -162,7 +162,7 @@ export async function startMcpServer(defaultProjectDir?: string): Promise<void> 
       channels: z.union([z.literal(1), z.literal(2)]).optional().describe("Override output channel count"),
       startSec: z.number().min(0).optional().describe("Export only from this mix time"),
       endSec: z.number().positive().optional().describe("Export only until this mix time"),
-      metadata: z.record(z.string()).optional().describe("Tags: title, artist, album, date, genre, comment"),
+      metadata: z.record(z.string(), z.string()).optional().describe("Tags: title, artist, album, date, genre, comment"),
       coverArt: z.string().optional().describe("Cover art image path (mp3/m4a/flac)"),
     },
     async ({ projectDir, outPath, bitrate, bitDepth, sampleRate, channels, startSec, endSec, metadata, coverArt }) => {
@@ -196,7 +196,7 @@ export async function startMcpServer(defaultProjectDir?: string): Promise<void> 
   const json = (v: unknown) => ({ content: [{ type: "text" as const, text: JSON.stringify(v, null, 2) }] });
   const dirOf = (projectDir?: string) => resolveProjectDir(projectDir ?? defaultProjectDir);
   const pd = z.string().optional().describe("Path to the Hyperaudio project directory");
-  const obj = z.record(z.any());
+  const obj = z.record(z.string(), z.any());
   const guard = <A, R>(fn: (a: A) => Promise<R> | R) => async (a: A) => {
     try {
       return json(await fn(a));

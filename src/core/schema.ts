@@ -208,7 +208,7 @@ export const MixSchema = z.object({
   duration: z.number().positive().optional(),
   sampleRate: z.number().int().min(8000).max(192000).default(48000),
   channels: z.union([z.literal(1), z.literal(2)]).default(2),
-  master: MasterSchema.default({ gainDb: 0 }),
+  master: MasterSchema.prefault({ gainDb: 0 }),
   tracks: z.array(TrackSchema).default([]),
   markers: z.array(MarkerSchema).default([]),
 });
@@ -220,7 +220,7 @@ export const ProjectConfigSchema = z.object({
   sampleRate: z.number().int().min(8000).max(192000).default(48000),
   channels: z.union([z.literal(1), z.literal(2)]).default(2),
   /** Default tags written on export (title, artist, album, date, genre, comment ...) */
-  metadata: z.record(z.string()).optional(),
+  metadata: z.record(z.string(), z.string()).optional(),
 });
 
 export type MarkerConfig = z.infer<typeof MarkerSchema>;
